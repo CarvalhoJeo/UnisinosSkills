@@ -103,7 +103,26 @@ Explain briefly, then ask (AskUserQuestion, multiSelect ok): generate with
 - Without separating transversais, the plain generator explodes (≈1500
   combinations) — always use `opcoes.py` as the main output.
 
-### 6. Run the generators
+### 6. Assess difficulty (Claude's own evaluation — inform, never filter)
+
+Before generating, **you (Claude) evaluate every candidate course** (principal,
+pending and transversais) and write `<pdf_dir>/dificuldade.json`:
+
+```json
+{"061988": {"nivel": 5, "motivo": "Transistores, amp-ops... continua Circuitos em CC, onde você tirou 7,7."}}
+```
+
+- `nivel` 1–5: 1 Leve · 2 Tranquila · 3 Média · 4 Puxada · 5 Muito difícil.
+- Base it on (a) what the course typically covers (math load, labs,
+  projects, programming volume, language — English-taught transversais) and
+  (b) **the student's transcript**: grades in the courses it builds on
+  (e.g. Eletrônica Analógica ← Circuitos em CC; OAC ← Sistemas Digitais /
+  Microprocessados). Cite those grades in `motivo`, in pt-br, 1–2 sentences.
+- This is an **estimate**: say so in the report, and suggest asking veterans
+  about who teaches each turma. **Never drop or reorder combinations because
+  of difficulty** — it is shown as information only.
+
+### 7. Run the generators
 
 Output dir = PDF folder.
 
@@ -112,10 +131,12 @@ S=~/.claude/skills/grade-unisinos/scripts
 # Main page: prioritized, with transversais and bottleneck highlights
 python3 $S/opcoes.py --data /tmp/grade-parsed.json --current <N> \
   --pending <csv> [--obrigatorias <csv>] --transversais 2,1 \
+  --dificuldade "<pdf_dir>/dificuldade.json" \
   --out "<pdf_dir>/grades-com-transversais.html"
 # Optional: raw maximal combinations (all candidates, no transversal logic)
 python3 $S/generate.py --data /tmp/grade-parsed.json --current <N> \
-  --pending <csv> --out "<pdf_dir>/grades.html"
+  --pending <csv> --dificuldade "<pdf_dir>/dificuldade.json" \
+  --out "<pdf_dir>/grades.html"
 ```
 
 `opcoes.py` produces:
@@ -133,14 +154,28 @@ python3 $S/generate.py --data /tmp/grade-parsed.json --current <N> \
   border in the grid; each grade shows "🏫 N noite(s) no campus (dias) ·
   💻/📅 N remota(s)"; the bottleneck block lists every offered transversal
   with its modality, weekday and half of the semester.
+- **🎛️ Preferências panel** (client-side JS, both pages): shortcut buttons
+  "Priorizar remoto na segunda / na sexta / segunda e sexta / Limpar" and a
+  select per weekday (Indiferente · Sem ir ao campus · Com aula remota ·
+  Livre). Grades are re-sorted by how many preferences they meet (matches get
+  a green border and "✓ atende"), with options "Mostrar só as que atendem"
+  and "Desempatar por menos noites no campus". Each section header shows how
+  many grades match. Day status: *presencial* if any presencial/sem-info
+  class that day, *remoto* if only Online/EAD classes, *livre* otherwise.
+- **🧠 Difficulty** (with `--dificuldade`): chip per course (hover shows the
+  reason), "Carga estimada: leve/moderada/pesada (pts)" per grade with the
+  heavy courses named, and a "Dificuldade estimada" list in the bottleneck
+  block.
 
-### 7. Open and report
+### 8. Open and report
 
 `open` the HTML. Report concisely in pt-br: how many options per section,
 the main bottleneck (which day/pair), which transversais fit (in which half
-of the semester and with which modality), how many nights on campus, and the
-assumptions made (passing current courses,
-transversal heuristic, morning filter).
+of the semester and with which modality), how many nights on campus, how
+many grades satisfy common preferences (e.g. remote Monday/Friday), the
+hardest courses per your assessment, and the assumptions made (passing
+current courses, transversal heuristic, morning filter, difficulty is an
+estimate).
 
 ## Notes and lessons learned
 

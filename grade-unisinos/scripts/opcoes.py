@@ -41,7 +41,9 @@ def main():
     ap.add_argument("--transversais", default="2,1",
                     help="quantidades de transversais a gerar, ex.: 2,1,0")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--dificuldade", default="", help="JSON {codigo: {nivel 1-5, motivo}} escrito pelo Claude")
     args = ap.parse_args()
+    g.carregar_dificuldade(args.dificuldade)
 
     split = lambda s: {x.strip() for x in s.split(",") if x.strip()}
     pend, obrig = split(args.pending), split(args.obrigatorias)
@@ -86,7 +88,7 @@ def main():
     max_core = max((len(c) for c in core_combos), default=0)
 
     def tag(c):
-        return f"<b>{nome[c]}</b> {mods[c]}" + (" <em class='pend'>pendente</em>" if c in pend else "")
+        return f"<b>{nome[c]}</b> {mods[c]}{g.dif_chip(c)}" + (" <em class='pend'>pendente</em>" if c in pend else "")
 
     gh = ["<section class='gargalos'><h2>⚠️ Maiores empecilhos</h2>"]
     gh.append("<h3>Conflitos diretos: essas cadeiras nunca cabem juntas</h3><ul>")
@@ -109,10 +111,18 @@ def main():
         gh.append(f"<p class='nota'>Dia mais disputado: <b>{pior_dia}</b> "
                   f"({len(dia_count[pior_dia])} cadeiras com turma nele). "
                   f"No máximo <b>{max_core} de {len(by)}</b> cadeiras principais cabem juntas.</p>")
+    if g.DIFICULDADE:
+        gh.append("<h3>🧠 Dificuldade estimada (avaliação do Claude, só informativa)</h3><ul>")
+        aval = [c for c in list(by) + sorted({t["cadeira_codigo"] for t in trans}) if c in g.DIFICULDADE]
+        nomes_all = {**nome, **{t["cadeira_codigo"]: t["cadeira_nome"] for t in trans}}
+        for c in sorted(dict.fromkeys(aval), key=lambda c: -int(g.DIFICULDADE[c]["nivel"])):
+            gh.append(f"<li>{g.dif_chip(c)} <b>{nomes_all[c]}</b>: {g.DIFICULDADE[c].get('motivo', '')}</li>")
+        gh.append("</ul><p class='nota'>Estimativa baseada no conteúdo típico da cadeira e no seu histórico. "
+                  "Não substitui a opinião de veteranos: o professor muda muito a dificuldade. Nada foi filtrado por causa disso.</p>")
     gh.append("<h3>Transversais ofertadas, por modalidade</h3><ul>")
     for t in sorted(trans, key=lambda t: (t.get("modalidade") != "Presencial", g.DIAS.index(t["dia"]) if t["dia"] in g.DIAS else 9, t["data_inicio"])):
         gh.append(f"<li>{g.mod_chip(t)} <b>{t['cadeira_nome']}</b> · {t['dia']} {t['hora_inicio']}–{t['hora_fim']} "
-                  f"{re.sub('<[^>]+>', '', g.half_label(t, min(g.parse_date(x['data_inicio']) for x in data)))}</li>")
+                  f"{re.sub('<[^>]+>', '', g.half_label(t, min(g.parse_date(x['data_inicio']) for x in data)))} {g.dif_chip(t['cadeira_codigo'])}</li>")
     gh.append("</ul></section>")
 
     def fits(items, t):
@@ -156,7 +166,7 @@ def main():
         tmp = tempfile.mktemp(suffix=".html")
         g.render_html(scored, allt, cands, args.current, pend, tmp)
         main_html = re.search(r"<main>(.*)</main>", open(tmp, encoding="utf-8").read(), re.S).group(1)
-        body.append(f"<div id='s{i}'><h2 class='secao'>{titulo} <span>({len(scored)} opções)</span></h2>{main_html}</div>")
+        body.append(f"<div id='s{i}'><h2 class='secao'>{titulo} <span>({len(scored)} opções<b class='vis'></b>)</span></h2>{main_html}</div>")
         nav.append(f"<a href='#s{i}'>{titulo}</a> ({len(scored)})<br>")
         print(f"{titulo}: {len(scored)}")
 
@@ -178,7 +188,7 @@ def main():
         "Turmas idênticas da mesma transversal aparecem juntas (\"ou\").</p>"
         "<p class='legenda'>" + " ".join(f"<span class='mod {c}'>{i} {k}</span> {e} &nbsp;" for c, i, k, e in g.MODALIDADES.values())
         + "<br>Cadeiras remotas aparecem com borda tracejada na grade.</p></header>"
-        + "".join(gh) + "<nav>" + "".join(nav) + "</nav>" + "".join(body) + "</body></html>"
+        + g.controles_html() + "".join(gh) + "<nav>" + "".join(nav) + "</nav>" + "".join(body) + "</body></html>"
     )
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write(html)

@@ -118,6 +118,131 @@ def resumo_modalidades(items):
     return txt
 
 
+# Avaliação de dificuldade (opcional), preenchida via --dificuldade:
+# {codigo: {"nivel": 1..5, "motivo": "..."}}. Só informa, nunca filtra.
+DIFICULDADE = {}
+DIF_LABEL = {1: "Leve", 2: "Tranquila", 3: "Média", 4: "Puxada", 5: "Muito difícil"}
+
+
+def carregar_dificuldade(path):
+    if path:
+        with open(path, encoding="utf-8") as f:
+            DIFICULDADE.update(json.load(f))
+
+
+def dif_chip(code):
+    d = DIFICULDADE.get(code)
+    if not d:
+        return ""
+    n = int(d["nivel"])
+    motivo = d.get("motivo", "").replace("'", "&#39;")
+    return f"<span class='dif d{n}' title='{motivo}'>{'🔥' * max(n - 2, 0) or '🙂'} {DIF_LABEL.get(n, n)}</span>"
+
+
+def carga_resumo(items):
+    niveis = [int(DIFICULDADE[t["cadeira_codigo"]]["nivel"]) for t in items if t["cadeira_codigo"] in DIFICULDADE]
+    if not niveis:
+        return ""
+    pesadas = [t["cadeira_nome"] for t in items
+               if int(DIFICULDADE.get(t["cadeira_codigo"], {}).get("nivel", 0)) >= 4]
+    pontos = sum(niveis)
+    rot = "leve" if pontos <= 10 else "moderada" if pontos <= 15 else "pesada"
+    txt = f"🧠 Carga estimada: <b>{rot}</b> ({pontos} pts)"
+    if pesadas:
+        txt += " · atenção: " + ", ".join(pesadas)
+    return f"<div class='carga {rot}'>{txt}</div>"
+
+
+def status_dias(items):
+    """Por dia: 'presencial' (vai ao campus), 'remoto' (só aula remota), 'livre'."""
+    st = {}
+    for d in DIAS:
+        ts = [t for t in items if t["dia"] == d]
+        if any(t.get("modalidade") in ("Presencial", "Sem info", None) for t in ts):
+            st[d] = "presencial"
+        elif ts:
+            st[d] = "remoto"
+        else:
+            st[d] = "livre"
+    return st
+
+
+PREF_OPCOES = [
+    ("", "Indiferente"),
+    ("nao-campus", "Sem ir ao campus (remoto ou livre)"),
+    ("remoto", "Com aula remota"),
+    ("livre", "Livre (sem aula)"),
+]
+
+
+def controles_html():
+    """Painel de preferências por dia + JS que reordena/filtra as grades no navegador."""
+    linhas = []
+    for d in DIAS[:5]:
+        opts = "".join(f"<option value='{v}'>{t}</option>" for v, t in PREF_OPCOES)
+        linhas.append(f"<label><span>{DIAS_LABEL[d]}</span><select data-dia='{d}'>{opts}</select></label>")
+    return f"""
+<section class='prefs' id='prefs'>
+  <h2>🎛️ Preferências</h2>
+  <div class='atalhos'>
+    <button data-preset='Segunda'>Priorizar remoto na segunda</button>
+    <button data-preset='Sexta'>Priorizar remoto na sexta</button>
+    <button data-preset='Segunda,Sexta'>Priorizar remoto na segunda e sexta</button>
+    <button data-preset=''>Limpar</button>
+  </div>
+  <div class='dias'>{''.join(linhas)}</div>
+  <label class='chk'><input type='checkbox' id='so-atende'> Mostrar só as grades que atendem tudo</label>
+  <label class='chk'><input type='checkbox' id='menos-noites'> Desempatar por menos noites no campus</label>
+  <p class='prefinfo' id='prefinfo'></p>
+</section>
+<script>
+(function() {{
+  const sels = [...document.querySelectorAll('#prefs select')];
+  const ok = (st, pref) => !pref || (pref === 'nao-campus' ? st !== 'presencial' : st === pref);
+  function aplicar() {{
+    const prefs = Object.fromEntries(sels.map(s => [s.dataset.dia, s.value]));
+    const ativos = Object.values(prefs).filter(Boolean).length;
+    const so = document.getElementById('so-atende').checked;
+    const noites = document.getElementById('menos-noites').checked;
+    let total = 0, atende = 0;
+    const conts = new Set([...document.querySelectorAll('section.grade')].map(g => g.parentElement));
+    conts.forEach(c => {{
+      const gs = [...c.querySelectorAll(':scope > section.grade')];
+      gs.forEach(g => {{
+        const st = JSON.parse(g.dataset.dias);
+        const hits = Object.entries(prefs).filter(([d, p]) => p && ok(st[d], p)).length;
+        g.dataset.hits = hits;
+        const full = hits === ativos;
+        g.classList.toggle('match', ativos > 0 && full);
+        g.style.display = (so && ativos && !full) ? 'none' : '';
+        const tag = g.querySelector('.preftag');
+        tag.textContent = ativos ? (full ? '✓ atende às preferências' : `${{hits}}/${{ativos}} preferências`) : '';
+        total++; if (full) atende++;
+      }});
+      gs.sort((a, b) => (b.dataset.hits - a.dataset.hits)
+        || (noites ? a.dataset.noites - b.dataset.noites : 0)
+        || (a.dataset.ordem - b.dataset.ordem));
+      gs.forEach(g => c.appendChild(g));
+      const sec = c.closest('[id^=s]');
+      const cnt = sec && sec.querySelector('.secao .vis');
+      if (cnt) cnt.textContent = ativos ? ` · ${{gs.filter(g => g.classList.contains('match')).length}} atendem` : '';
+    }});
+    document.getElementById('prefinfo').textContent = ativos
+      ? `${{atende}} de ${{total}} grades atendem a todas as preferências.` + (atende ? '' : ' Nenhuma atende tudo: as mais próximas aparecem primeiro.')
+      : 'Escolha preferências por dia para reordenar as grades.';
+  }}
+  sels.forEach(s => s.addEventListener('change', aplicar));
+  document.querySelectorAll('#prefs input').forEach(i => i.addEventListener('change', aplicar));
+  document.querySelectorAll('#prefs button').forEach(b => b.addEventListener('click', () => {{
+    const dias = b.dataset.preset ? b.dataset.preset.split(',') : [];
+    sels.forEach(s => s.value = dias.includes(s.dataset.dia) ? 'nao-campus' : '');
+    aplicar();
+  }}));
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", aplicar) : aplicar();
+}})();
+</script>"""
+
+
 def half_label(t, sem_start=None):
     di, df = parse_date(t["data_inicio"]), parse_date(t["data_fim"])
     if not di or not df:
@@ -153,6 +278,26 @@ CSS = """
   .slot.remota { border: 2px dashed rgba(0,0,0,0.35); }
   .modres { font-size: 13px; margin: -6px 0 10px; color: #333; }
   .legenda { margin-top: 8px; font-size: 13px; }
+  .prefs { background: #fff; border: 2px solid #4a6cf7; border-radius: 10px; padding: 14px 20px; margin: 0 0 24px; }
+  .prefs h2 { margin: 0 0 10px; font-size: 18px; }
+  .prefs .atalhos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .prefs button { border: 1px solid #4a6cf7; background: #eef1ff; color: #1d3f8f; border-radius: 16px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .prefs button:hover { background: #4a6cf7; color: #fff; }
+  .prefs .dias { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-bottom: 10px; }
+  .prefs .dias label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .prefs .dias span { font-weight: 600; width: 28px; }
+  .prefs .chk { display: block; font-size: 13px; margin: 4px 0; }
+  .prefinfo { font-size: 13px; color: #1d3f8f; margin: 8px 0 0; font-weight: 600; }
+  .grade.match { border: 2px solid #2e9d47; box-shadow: 0 0 0 3px #d1f0d6; }
+  .preftag { font-size: 12px; font-weight: 600; color: #2e7d32; margin-left: 8px; }
+  .dif { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; margin-left: 4px; white-space: nowrap; cursor: help; }
+  .dif.d1, .dif.d2 { background: #e3f5e1; color: #276b25; }
+  .dif.d3 { background: #fff3c4; color: #6b5300; }
+  .dif.d4 { background: #ffd8c2; color: #8a3000; }
+  .dif.d5 { background: #ffc9c9; color: #9b0000; border: 1px solid #d33; }
+  .slot .dif { margin: 3px 0 0; }
+  .carga { font-size: 13px; margin: -4px 0 10px; padding: 4px 8px; border-radius: 6px; display: inline-block; }
+  .carga.leve { background: #e3f5e1; } .carga.moderada { background: #fff3c4; } .carga.pesada { background: #ffd8c2; }
   .badges li.fora { background: #eeeef0; color: #888; text-decoration: line-through; }
   table.semana { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 12px; }
   table.semana th, table.semana td { border: 1px solid #e3e3e6; padding: 4px; vertical-align: top; min-height: 28px; }
@@ -181,7 +326,9 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
     w(f"<h1>Grades possíveis — {current_sem}º semestre</h1>")
     w(f"<p>{len(combos_with_score)} combinação(ões) maximal(is) a partir de {len(candidates)} cadeira(s) candidata(s).</p>")
     w("<p class='legenda'>" + " ".join(f"<span class='mod {c}'>{i} {k}</span> {e}" for c, i, k, e in MODALIDADES.values()) + "</p>")
-    w("</header><main>")
+    w("</header>")
+    w(controles_html())
+    w("<main>")
 
     if not combos_with_score:
         w("<div class='nenhuma'><strong>Nenhuma combinação encontrada.</strong>")
@@ -201,14 +348,17 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
         included_codes = {t["cadeira_codigo"] for t in items}
         excluded = sorted(cand_codes - included_codes)
 
-        w("<section class='grade'>")
-        w(f"<h2>Grade #{idx} — {sc[2]} créditos · {len(items)} cadeira(s)</h2>")
+        st = status_dias(items)
+        noites = sum(1 for v in st.values() if v == "presencial")
+        w(f"<section class='grade' data-ordem='{idx}' data-noites='{noites}' data-dias='{json.dumps(st)}'>")
+        w(f"<h2>Grade #{idx} — {sc[2]} créditos · {len(items)} cadeira(s)<span class='preftag'></span></h2>")
         w(f"<div class='score'>{sc[0]} do semestre atual · {sc[1]} pendente(s) anterior(es)</div>")
         w(f"<div class='modres'>{resumo_modalidades(items)}</div>")
+        w(carga_resumo(items))
         w("<ul class='badges'>")
         for t in sorted(items, key=lambda x: (x["semestre"], x["cadeira_codigo"])):
             cls = "atual" if t["semestre"] == current_sem else "pendente"
-            w(f"<li class='{cls}'>{t['cadeira_codigo']} {t['cadeira_nome']} · {t['turma']} · {t['dia']} {t['hora_inicio']} {mod_chip(t)}</li>")
+            w(f"<li class='{cls}'>{t['cadeira_codigo']} {t['cadeira_nome']} · {t['turma']} · {t['dia']} {t['hora_inicio']} {mod_chip(t)}{dif_chip(t['cadeira_codigo'])}</li>")
         for code in excluded:
             c = cand_by_code[code]
             w(f"<li class='fora'>{code} {c['cadeira_nome']}</li>")
@@ -237,7 +387,7 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
                         cell_parts.append(
                             f"<div class='slot{remota}' style='background:{bg}'>{t['cadeira_codigo']}"
                             f"<small>{t['cadeira_nome']}</small>"
-                            f"<small>{t['turma']}</small>{note}{mod_chip(t)}</div>"
+                            f"<small>{t['turma']}</small>{note}{mod_chip(t)}{dif_chip(t['cadeira_codigo'])}</div>"
                         )
                 w(f"<td>{''.join(cell_parts)}</td>")
             w("</tr>")
@@ -254,7 +404,9 @@ def main():
     ap.add_argument("--current", required=True, type=int)
     ap.add_argument("--pending", default="")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--dificuldade", default="", help="JSON {codigo: {nivel, motivo}}")
     args = ap.parse_args()
+    carregar_dificuldade(args.dificuldade)
 
     with open(args.data, "r", encoding="utf-8") as f:
         all_data = json.load(f)
