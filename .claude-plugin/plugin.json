@@ -1,0 +1,9 @@
+{
+  "name": "unisinos-skills",
+  "version": "1.1.0",
+  "description": "Skills do Claude Code para estudantes da Unisinos: monta grades de horários a partir da oferta de turmas e joga as datas dos Planos de Ensino no Google Calendar.",
+  "author": { "name": "CarvalhoJeo", "url": "https://github.com/CarvalhoJeo" },
+  "homepage": "https://github.com/CarvalhoJeo/UnisinosSkills",
+  "repository": "https://github.com/CarvalhoJeo/UnisinosSkills",
+  "keywords": ["unisinos", "grade", "matricula", "plano-de-ensino", "google-calendar", "estudantes"]
+}

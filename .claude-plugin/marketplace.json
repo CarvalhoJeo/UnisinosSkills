@@ -1,0 +1,12 @@
+{
+  "name": "unisinos-skills",
+  "owner": { "name": "CarvalhoJeo", "url": "https://github.com/CarvalhoJeo" },
+  "metadata": { "description": "Skills do Claude Code para estudantes da Unisinos." },
+  "plugins": [
+    {
+      "name": "unisinos-skills",
+      "source": "./",
+      "description": "Monta grades de horários (grade-unisinos) e cria eventos no Google Calendar a partir dos Planos de Ensino (planos-de-ensino-setup-calendar)."
+    }
+  ]
+}

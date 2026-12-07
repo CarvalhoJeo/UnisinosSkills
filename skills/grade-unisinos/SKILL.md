@@ -17,6 +17,9 @@ a Unisinos course-offering PDF (`grade-*.pdf`).
 
 ## Workflow
 
+`<skill_dir>` below = the "Base directory for this skill" shown when the
+skill is loaded (works both as a plugin and in `~/.claude/skills/`).
+
 Use `AskUserQuestion` for the interactive prompts. Talk to the user in pt-br.
 
 ### 1. Ask for the PDF path
@@ -52,7 +55,7 @@ the relevant text (section headers, `<codigo> - <nome>` lines, turma lines
 modality**) to a scratch file and parse it:
 
 ```bash
-python3 ~/.claude/skills/grade-unisinos/scripts/parse_text.py \
+python3 <skill_dir>/scripts/parse_text.py \
   --raw <scratch>/raw.txt --out /tmp/grade-parsed.json [--sem-manha]
 ```
 
@@ -127,7 +130,7 @@ pending and transversais) and write `<pdf_dir>/dificuldade.json`:
 Output dir = PDF folder.
 
 ```bash
-S=~/.claude/skills/grade-unisinos/scripts
+S=<skill_dir>/scripts
 # Main page: prioritized, with transversais and bottleneck highlights
 python3 $S/opcoes.py --data /tmp/grade-parsed.json --current <N> \
   --pending <csv> [--obrigatorias <csv>] --transversais 2,1 \
