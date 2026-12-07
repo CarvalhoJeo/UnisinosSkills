@@ -89,7 +89,7 @@ def color_for(code):
     return f"hsl({h}, 65%, 82%)"
 
 
-def half_label(t):
+def half_label(t, sem_start=None):
     di, df = parse_date(t["data_inicio"]), parse_date(t["data_fim"])
     if not di or not df:
         return ""
@@ -97,7 +97,9 @@ def half_label(t):
         return f"<small>{di.strftime('%d/%m')}</small>"
     duration = (df - di).days
     if duration < 80:
-        return "<small>1ª metade</small>" if di.month <= 9 else "<small>2ª metade</small>"
+        primeira = (sem_start is not None and di <= sem_start) or (sem_start is None and di.month in (2, 3, 8))
+        rng = f"{di.strftime('%d/%m')}–{df.strftime('%d/%m')}"
+        return f"<small>{'1ª' if primeira else '2ª'} metade ({rng})</small>"
     return ""
 
 
@@ -127,6 +129,7 @@ CSS = """
 
 def render_html(combos_with_score, turmas, candidates, current_sem, pending_codes, out_path):
     bands = sorted({(t["hora_inicio"], t["hora_fim"]) for t in turmas}, key=lambda x: (parse_time(x[0]), parse_time(x[1])))
+    sem_start = min((parse_date(t["data_inicio"]) for t in turmas if t.get("data_inicio")), default=None)
     color_map = {t["cadeira_codigo"]: color_for(t["cadeira_codigo"]) for t in turmas}
     cand_by_code = {c["cadeira_codigo"]: c for c in candidates}
     cand_codes = set(cand_by_code.keys())
@@ -189,7 +192,7 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
                 for t in items_by_day[d]:
                     if (t["hora_inicio"], t["hora_fim"]) == (hi, hf):
                         bg = color_map[t["cadeira_codigo"]]
-                        note = half_label(t)
+                        note = half_label(t, sem_start)
                         cell_parts.append(
                             f"<div class='slot' style='background:{bg}'>{t['cadeira_codigo']}"
                             f"<small>{t['cadeira_nome']}</small>"

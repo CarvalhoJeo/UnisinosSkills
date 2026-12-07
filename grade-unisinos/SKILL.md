@@ -1,145 +1,152 @@
 ---
 name: grade-unisinos
-description: Use when the user asks to mount a class schedule (grade de horários) for Unisinos based on a PDF of course offerings. Generates an HTML at the PDF folder showing all valid maximal schedule combinations, ranked by current-semester priority and pending past-semester courses, and opens it in the browser. Triggers in pt-br/en — "monta a grade", "grades possíveis", "combinar cadeiras", "grade-unisinos", "horários da Unisinos".
+description: Use when the user asks to mount a class schedule (grade de horários) for Unisinos based on a PDF of course offerings. Generates HTML pages in the PDF folder with the valid schedule combinations — prioritizing pending past-semester courses, treating transversal electives as a pick-k pool, highlighting bottlenecks (courses that never fit together, single-slot courses) — and opens them in the browser. Uses the student's histórico escolar PDF, if present, to detect what was already taken. Triggers in pt-br/en — "monta a grade", "grades possíveis", "combinar cadeiras", "grade-unisinos", "horários da Unisinos".
 ---
 
 # grade-unisinos
 
-Generate an HTML file with all valid maximal schedule combinations the student
-can build from a Unisinos course-offering PDF.
+Generate HTML pages with the schedule combinations the student can build from
+a Unisinos course-offering PDF (`grade-*.pdf`).
 
 ## When to use
 
-- User has a `grade-*.pdf` file from Unisinos (system-generated, lists offered
+- User has a `grade-*.pdf` from Unisinos (system-generated, lists offered
   turmas per semester) and wants help building a schedule.
-- User says something like "monta as grades possíveis pra mim", "vamos planejar
-  minha matrícula", "grade-unisinos".
+- User says "monta as grades possíveis pra mim", "vamos planejar minha
+  matrícula", "grade-unisinos".
 
 ## Workflow
 
-Run these steps in order. Use `AskUserQuestion` for the interactive prompts.
+Use `AskUserQuestion` for the interactive prompts. Talk to the user in pt-br.
 
 ### 1. Ask for the PDF path
 
-Always ask the user for the path of the grade PDF, even if one was passed as
-argument or candidates exist on disk. To make selection easy, list the most
-recent candidates first as suggestions:
+Always ask which grade PDF to use, even if one is obvious. List candidates:
 
 ```bash
 ls -1t ~/Documents/Unisinos/*sem/grade-*.pdf 2>/dev/null | head -5
 ```
 
-Then ask the user which file to use via `AskUserQuestion`, presenting the
-candidates as options. If none exist, ask the user for the path via plain text.
-Never auto-pick a file without confirmation.
+Present them as options. Never auto-pick without confirmation.
 
-### 2. Read and parse the PDF into JSON
+### 2. Look for the histórico escolar
 
-Use the `Read` tool on the PDF. The file text follows this structure:
+In the same folder, look for the transcript PDF (usually
+`<Nome>_<Curso>.pdf`, title "Histórico Digital - Parcial"). If it exists,
+read it with `Read`. Collect:
 
-```
-1º SEMESTRE
-061921 - Cálculo Diferencial
-  GR10006-00519   4   Segunda   19:30 às 22:23   3/8/2026 a 12/12/2026
-  GR10006-00520   4   Terca     19:30 às 22:23   3/8/2026 a 12/12/2026
-  ...
-2º SEMESTRE
-...
-```
+- **Aprovado - Cursado** → already done, never a candidate.
+- **Pendente** in the current period → being taken now. Assume the student
+  passes them (exclude from candidates) and **say this assumption explicitly**
+  in the report, offering to re-run if they fail something.
 
-Build a JSON array with the schema below and write it to `/tmp/grade-parsed.json`:
+The transcript contains personal data (CPF, RG, etc.) — use it only to
+compute the course list; never repeat it back or write it anywhere.
 
-```json
-[
-  {
-    "semestre": 1,
-    "cadeira_codigo": "061921",
-    "cadeira_nome": "Cálculo Diferencial",
-    "turma": "GR10006-00519",
-    "creditos": 4,
-    "dia": "Segunda",
-    "hora_inicio": "19:30",
-    "hora_fim": "22:23",
-    "data_inicio": "2026-08-03",
-    "data_fim": "2026-12-12"
-  }
-]
-```
+### 3. Read and parse the offering PDF
 
-Parsing rules:
-
-- Section headers like `4º SEMESTRE` set the current `semestre` for the
-  following courses, until the next header. Map `1º..10º` to `1..10`. Treat
-  the `OPTATIVAS` section as `semestre: null` (it will not be a candidate).
-- Course header lines: `<codigo> - <nome>`. Code is 6 digits.
-- Turma lines: `<turma_id>  <creditos>  <dia>  <hora_inicio> às <hora_fim>  <data_inicio> a <data_fim>`.
-- Skip any course block that contains only `(Sem oferta de turma para este semestre)`.
-- Skip turma rows where `dia` is `--` or empty (e.g., Estágio Supervisionado, Projeto Aplicado).
-- Convert dates `d/m/yyyy` → ISO `yyyy-mm-dd`.
-- Single-date entries (`29/8/2026`): use the date for both `data_inicio` and `data_fim`.
-- Ignore `Info:` lines (they are descriptive metadata).
-
-### 3. Ask the current semester
-
-```
-question: "Qual é o seu semestre atual?"
-options: 1º, 2º, 3º, 4º (and so on, but AskUserQuestion limits to 4 options
-per call). If the user already mentioned it in the conversation, skip this.
-```
-
-If more than 4 options are needed (unlikely — student knows their semester),
-ask via plain text instead.
-
-### 4. Ask which past-semester courses are pending
-
-From the JSON, collect distinct courses where `semestre < <current>` that have
-at least one offered turma. List them in a plain text message and ask the user
-to reply with the codes (comma-separated) of the ones they have NOT taken yet
-and want to consider. Example:
-
-```
-Cadeiras de semestres anteriores que ainda têm oferta neste semestre:
-
-1º — 061921 Cálculo Diferencial
-1º — 061929 Desafios da Área de Engenharia
-2º — 061926 Álgebra Linear e Geometria Analítica
-...
-
-Quais você ainda não fez e quer incluir? Cole os códigos separados por
-vírgula (ex.: 061921,061926). Mande "nenhuma" se for só o semestre atual.
-```
-
-Parse the reply into a comma-separated list of course codes.
-
-### 5. Run the generator
-
-Determine the output path: same directory as the PDF, filename `grades.html`.
+`pdftotext`, `pypdf`, `fitz` and `pdfplumber` are usually **not** installed —
+don't waste calls trying them. Read the PDF with the `Read` tool, then write
+the relevant text (section headers, `<codigo> - <nome>` lines and turma lines;
+`Info:` lines can be dropped) to a scratch file and parse it:
 
 ```bash
-python3 ~/.claude/skills/grade-unisinos/scripts/generate.py \
-  --data /tmp/grade-parsed.json \
-  --current <N> \
-  --pending <codigos_csv_ou_vazio> \
-  --out "<pdf_dir>/grades.html"
+python3 ~/.claude/skills/grade-unisinos/scripts/parse_text.py \
+  --raw <scratch>/raw.txt --out /tmp/grade-parsed.json [--sem-manha]
 ```
 
-### 6. Open the HTML
+The parser handles: `Nº SEMESTRE` headers (`OPTATIVAS` → `semestre: null`),
+skips `(Sem oferta...)` blocks and turmas with dia `--` (Estágio, Projeto
+Aplicado), converts `d/m/yyyy` → ISO, single dates → same start/end.
+
+**Filter morning classes**: the student works/studies at night — use
+`--sem-manha` (drops turmas starting before 12:00) unless they say otherwise.
+Report which turmas were dropped.
+
+### 4. Current semester and pending courses
+
+- Current semester: skip the question if the user already said it.
+  Note: "estou no 5º" usually means the *upcoming* period in the PDF is the
+  5th semester.
+- Pending = courses from semesters `< current` that have offered turmas and
+  are not done/in-progress per the transcript. If there is no transcript,
+  list them and ask the user to reply with the codes.
+
+### 5. Ask how many transversais
+
+Explain briefly, then ask (AskUserQuestion, multiSelect ok): generate with
+2 / 1 / 0 transversais? Default `2,1`.
+
+**Transversais — what we know (and don't):**
+
+- The matrix has slots named **"Optativa - Transversal"** (e.g. 001023–001026
+  in the 5º semestre, 2 créditos each). The 2-credit courses listed in that
+  semester (codes `0010xx`, plus English twins like 010929) are an **à-la-carte
+  menu to fill those slots — the student does NOT take all of them.**
+- There is **no confirmed rule** of how many per semester; the PDFs don't say.
+  Tell the student to confirm with the coordenação / Matriz Curricular in
+  Minha Unisinos. Never state a number as fact.
+- The script uses a heuristic: *2 credits in the current semester =
+  transversal*. Known exception risk: **031505 Gêneros de Divulgação
+  Científica** — different code family, resembles the mandatory 040359
+  Produção Textual Acadêmica, may be mandatory. Flag it to the user; if they
+  confirm it's mandatory, pass it in `--obrigatorias`.
+- Without separating transversais, the plain generator explodes (≈1500
+  combinations) — always use `opcoes.py` as the main output.
+
+### 6. Run the generators
+
+Output dir = PDF folder.
 
 ```bash
-open "<pdf_dir>/grades.html"
+S=~/.claude/skills/grade-unisinos/scripts
+# Main page: prioritized, with transversais and bottleneck highlights
+python3 $S/opcoes.py --data /tmp/grade-parsed.json --current <N> \
+  --pending <csv> [--obrigatorias <csv>] --transversais 2,1 \
+  --out "<pdf_dir>/grades-com-transversais.html"
+# Optional: raw maximal combinations (all candidates, no transversal logic)
+python3 $S/generate.py --data /tmp/grade-parsed.json --current <N> \
+  --pending <csv> --out "<pdf_dir>/grades.html"
 ```
 
-### 7. Report
+`opcoes.py` produces:
 
-In one sentence: how many combinations were generated and where the file is.
+- **⚠️ Maiores empecilhos** block at the top: pairs of principal courses that
+  never fit together (e.g. two courses only offered Thursday 19:30), courses
+  with a single time slot, courses with options, the most contested weekday,
+  and the max number of principal courses that fit.
+- Sections per k transversais: **Prioridade** (includes all pending courses)
+  and **Alternativa** (leaves some pending out).
+- Identical turmas of the same transversal are merged ("A ou B").
+- Each grade shows what is left out ("fica de fora").
 
-## Notes
+### 7. Open and report
 
-- The generator does the combinatorics (Bron-Kerbosch on the compatibility
-  graph). Do not enumerate combinations yourself.
-- "Maximal" means: no additional turma can be added without conflict. Strict
-  subsets are not shown.
-- Half-semester courses (e.g., 03/08 → 10/10 vs 12/10 → 12/12) do NOT conflict
-  even at the same day/time — the script handles this via date overlap.
-- If the PDF parsing seems off, validate against the user: show a few parsed
-  entries and ask for a sanity check before running the generator.
+`open` the HTML. Report concisely in pt-br: how many options per section,
+the main bottleneck (which day/pair), which transversais fit (and in which
+half of the semester), and the assumptions made (passing current courses,
+transversal heuristic, morning filter).
+
+## Notes and lessons learned
+
+- **Half-semester courses** (e.g. 22/02→01/05 vs 03/05→03/07) do not
+  conflict even at the same day/time — conflicts use real date overlap.
+  Labels "1ª/2ª metade" are computed relative to the semester start date
+  (earlier bug: labels assumed an August start and showed everything as
+  "1ª metade" in the 1st semester of the year).
+- "Maximal" in `generate.py` = no further turma can be added. Bron–Kerbosch
+  on the compatibility graph; don't enumerate by hand.
+- **Prerequisites are not in the offering PDF.** Don't present inferred
+  prerequisites as facts (e.g. "Estruturas de Dados → Estruturas Avançadas" is
+  a guess from names). Ask the user to paste the matrix/prerequisite info if it
+  matters.
+- **Reading Minha Unisinos in the browser**: the user's browser may be
+  **Dia** (Chromium). Claude in Chrome / chrome-devtools / Playwright open
+  *separate* browsers without the user's login. Tab titles/URLs can be listed
+  via `osascript -e 'tell application "Dia" to get {title, URL} of tabs of windows'`,
+  but reading page content needs Dia launched with
+  `--enable-applescript-javascript`, and Dia refuses AppleScript `quit`
+  ("User canceled"). Don't loop on this — ask the user to paste the page text
+  (Cmd+A, Cmd+C) or skip it.
+- Keep the student's priorities: no morning classes, pending courses first,
+  highlight bottlenecks instead of dumping hundreds of combinations.
