@@ -47,8 +47,9 @@ compute the course list; never repeat it back or write it anywhere.
 
 `pdftotext`, `pypdf`, `fitz` and `pdfplumber` are usually **not** installed —
 don't waste calls trying them. Read the PDF with the `Read` tool, then write
-the relevant text (section headers, `<codigo> - <nome>` lines and turma lines;
-`Info:` lines can be dropped) to a scratch file and parse it:
+the relevant text (section headers, `<codigo> - <nome>` lines, turma lines
+**and the `Info:` line right after each turma — keep them, they carry the
+modality**) to a scratch file and parse it:
 
 ```bash
 python3 ~/.claude/skills/grade-unisinos/scripts/parse_text.py \
@@ -57,7 +58,15 @@ python3 ~/.claude/skills/grade-unisinos/scripts/parse_text.py \
 
 The parser handles: `Nº SEMESTRE` headers (`OPTATIVAS` → `semestre: null`),
 skips `(Sem oferta...)` blocks and turmas with dia `--` (Estágio, Projeto
-Aplicado), converts `d/m/yyyy` → ISO, single dates → same start/end.
+Aplicado), converts `d/m/yyyy` → ISO, single dates → same start/end, and
+turns each turma's `Info:` line into `info` + `modalidade`:
+
+| Info contains | `modalidade` | Shown as |
+|---|---|---|
+| "todos os encontros serão presenciais" | Presencial | 🏫 Presencial |
+| "encontros serão online ... Microsoft Teams" | Online (Teams) | 💻 Online ao vivo |
+| "atividades autodirigidas ... Moodle ... a cada 15 dias ... Teams" | EAD + Teams quinzenal | 📅 EAD · Teams a cada 15 dias |
+| no Info line | Sem info | ❔ Sem info |
 
 **Filter morning classes**: the student works/studies at night — use
 `--sem-manha` (drops turmas starting before 12:00) unless they say otherwise.
@@ -119,12 +128,18 @@ python3 $S/generate.py --data /tmp/grade-parsed.json --current <N> \
   and **Alternativa** (leaves some pending out).
 - Identical turmas of the same transversal are merged ("A ou B").
 - Each grade shows what is left out ("fica de fora").
+- **Modality highlights**: legend in the header; a colored chip on every
+  course (badge, grid cell and bottleneck list); remote courses get a dashed
+  border in the grid; each grade shows "🏫 N noite(s) no campus (dias) ·
+  💻/📅 N remota(s)"; the bottleneck block lists every offered transversal
+  with its modality, weekday and half of the semester.
 
 ### 7. Open and report
 
 `open` the HTML. Report concisely in pt-br: how many options per section,
-the main bottleneck (which day/pair), which transversais fit (and in which
-half of the semester), and the assumptions made (passing current courses,
+the main bottleneck (which day/pair), which transversais fit (in which half
+of the semester and with which modality), how many nights on campus, and the
+assumptions made (passing current courses,
 transversal heuristic, morning filter).
 
 ## Notes and lessons learned
@@ -148,5 +163,9 @@ transversal heuristic, morning filter).
   `--enable-applescript-javascript`, and Dia refuses AppleScript `quit`
   ("User canceled"). Don't loop on this — ask the user to paste the page text
   (Cmd+A, Cmd+C) or skip it.
+- EAD/Online turmas still have an official weekday/time, so they are treated
+  as conflicting with anything at that slot (the enrollment system likely
+  blocks it too). Point out when a remote transversal only fails because of
+  that — the student may want to check with the secretaria.
 - Keep the student's priorities: no morning classes, pending courses first,
   highlight bottlenecks instead of dumping hundreds of combinations.

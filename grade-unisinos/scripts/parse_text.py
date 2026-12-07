@@ -4,7 +4,8 @@
 Entrada: arquivo texto com cabeçalhos "Nº SEMESTRE"/"OPTATIVAS", linhas
 "<codigo> - <nome>" e linhas de turma
 "<turma> <cred> <dia> <hh:mm> às <hh:mm> <d/m/aaaa> a <d/m/aaaa>".
-Linhas "Info:", "Turma Créd...", "(Sem oferta...)" e turmas com dia "--" são ignoradas.
+Linhas "Info:" logo após uma turma viram os campos "info" e "modalidade".
+Linhas "Turma Créd...", "(Sem oferta...)" e turmas com dia "--" são ignoradas.
 """
 import argparse
 import json
@@ -14,6 +15,19 @@ import re
 def iso(s):
     d, m, y = (int(x) for x in s.split("/"))
     return f"{y:04d}-{m:02d}-{d:02d}"
+
+
+def modalidade(info):
+    i = (info or "").lower()
+    if not i:
+        return "Sem info"
+    if "autodirigid" in i or "15 dias" in i:
+        return "EAD + Teams quinzenal"
+    if "presencia" in i:
+        return "Presencial"
+    if "online" in i or "teams" in i:
+        return "Online (Teams)"
+    return "Outro"
 
 
 def main():
@@ -26,6 +40,7 @@ def main():
 
     sem = cod = nome = None
     out, descartadas = [], []
+    ultima = None
     turma_re = re.compile(
         r"(\S+)\s+(\d+)\s+(\S+)\s+(\d\d:\d\d)\s+às\s+(\d\d:\d\d)\s+"
         r"(\d+/\d+/\d{4})(?:\s+a\s+(\d+/\d+/\d{4}))?"
@@ -38,17 +53,26 @@ def main():
         if line == "OPTATIVAS":
             sem = None
             continue
+        if line.startswith("Info:") and ultima is not None:
+            ultima["info"] = line[5:].strip()
+            ultima["modalidade"] = modalidade(ultima["info"])
+            ultima = None
+            continue
         if m := re.match(r"(\d{6}) - (.+)", line):
             cod, nome = m[1], m[2]
+            ultima = None
             continue
         m = turma_re.match(line)
         if not m:
+            ultima = None
             continue
         t = dict(
             semestre=sem, cadeira_codigo=cod, cadeira_nome=nome, turma=m[1],
             creditos=int(m[2]), dia=m[3], hora_inicio=m[4], hora_fim=m[5],
             data_inicio=iso(m[6]), data_fim=iso(m[7] or m[6]),
+            info="", modalidade="Sem info",
         )
+        ultima = t
         if args.sem_manha and int(t["hora_inicio"][:2]) < 12:
             descartadas.append(t)
             continue

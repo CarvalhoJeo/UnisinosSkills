@@ -55,7 +55,7 @@ def main():
     tv = {}
     for t in data:
         if eh_transversal(t, args.current, obrig):
-            k = (t["cadeira_codigo"], t["dia"], t["hora_inicio"], t["hora_fim"], t["data_inicio"])
+            k = (t["cadeira_codigo"], t["dia"], t["hora_inicio"], t["hora_fim"], t["data_inicio"], t.get("modalidade"))
             if k in tv:
                 tv[k]["turma"] += " ou " + t["turma"]
             else:
@@ -71,6 +71,7 @@ def main():
         by[t["cadeira_codigo"]].append(t)
     nome = {c: ts[0]["cadeira_nome"] for c, ts in by.items()}
     slots = {c: sorted({(t["dia"], t["hora_inicio"]) for t in ts}) for c, ts in by.items()}
+    mods = {c: " ".join(sorted({g.mod_chip(t) for t in ts})) for c, ts in by.items()}
     juntas = defaultdict(int)
     for cc in core_combos:
         for a, b in itertools.combinations(sorted({core[i]["cadeira_codigo"] for i in cc}), 2):
@@ -85,7 +86,7 @@ def main():
     max_core = max((len(c) for c in core_combos), default=0)
 
     def tag(c):
-        return f"<b>{nome[c]}</b>" + (" <em class='pend'>pendente</em>" if c in pend else "")
+        return f"<b>{nome[c]}</b> {mods[c]}" + (" <em class='pend'>pendente</em>" if c in pend else "")
 
     gh = ["<section class='gargalos'><h2>⚠️ Maiores empecilhos</h2>"]
     gh.append("<h3>Conflitos diretos: essas cadeiras nunca cabem juntas</h3><ul>")
@@ -108,7 +109,11 @@ def main():
         gh.append(f"<p class='nota'>Dia mais disputado: <b>{pior_dia}</b> "
                   f"({len(dia_count[pior_dia])} cadeiras com turma nele). "
                   f"No máximo <b>{max_core} de {len(by)}</b> cadeiras principais cabem juntas.</p>")
-    gh.append("</section>")
+    gh.append("<h3>Transversais ofertadas, por modalidade</h3><ul>")
+    for t in sorted(trans, key=lambda t: (t.get("modalidade") != "Presencial", g.DIAS.index(t["dia"]) if t["dia"] in g.DIAS else 9, t["data_inicio"])):
+        gh.append(f"<li>{g.mod_chip(t)} <b>{t['cadeira_nome']}</b> · {t['dia']} {t['hora_inicio']}–{t['hora_fim']} "
+                  f"{re.sub('<[^>]+>', '', g.half_label(t, min(g.parse_date(x['data_inicio']) for x in data)))}</li>")
+    gh.append("</ul></section>")
 
     def fits(items, t):
         return all(g.compatible(t, x) for x in items)
@@ -170,7 +175,9 @@ def main():
         f"<title>Grades {args.current}º semestre com transversais</title><style>{css}</style></head><body>"
         f"<header><h1>Grades — {args.current}º semestre, com transversais</h1>"
         "<p>Verde = semestre atual (inclui transversais) · Amarelo = pendente de semestre anterior. "
-        "Turmas idênticas da mesma transversal aparecem juntas (\"ou\").</p></header>"
+        "Turmas idênticas da mesma transversal aparecem juntas (\"ou\").</p>"
+        "<p class='legenda'>" + " ".join(f"<span class='mod {c}'>{i} {k}</span> {e} &nbsp;" for c, i, k, e in g.MODALIDADES.values())
+        + "<br>Cadeiras remotas aparecem com borda tracejada na grade.</p></header>"
         + "".join(gh) + "<nav>" + "".join(nav) + "</nav>" + "".join(body) + "</body></html>"
     )
     with open(args.out, "w", encoding="utf-8") as fh:

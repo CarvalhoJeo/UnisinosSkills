@@ -89,6 +89,35 @@ def color_for(code):
     return f"hsl({h}, 65%, 82%)"
 
 
+MODALIDADES = {
+    # modalidade: (classe css, ícone, texto curto, explicação)
+    "Presencial": ("presencial", "🏫", "Presencial", "todos os encontros presenciais (obrigatórios)"),
+    "Online (Teams)": ("online", "💻", "Online ao vivo", "aulas online no Teams, no horário da turma"),
+    "EAD + Teams quinzenal": ("ead", "📅", "EAD · Teams a cada 15 dias", "atividades no Moodle + aula online no Teams a cada 15 dias"),
+    "Sem info": ("seminfo", "❔", "Sem info", "o PDF não informa a modalidade"),
+}
+
+
+def mod_info(t):
+    return MODALIDADES.get(t.get("modalidade") or "Sem info", ("seminfo", "❔", t.get("modalidade", "?"), t.get("info", "")))
+
+
+def mod_chip(t):
+    cls, ico, curto, expl = mod_info(t)
+    return f"<span class='mod {cls}' title='{expl}'>{ico} {curto}</span>"
+
+
+def resumo_modalidades(items):
+    presenciais = sorted({t["dia"] for t in items if t.get("modalidade") == "Presencial"}, key=DIAS.index)
+    remotas = [t for t in items if t.get("modalidade") in ("Online (Teams)", "EAD + Teams quinzenal")]
+    txt = f"🏫 {len(presenciais)} noite(s) no campus"
+    if presenciais:
+        txt += " (" + ", ".join(DIAS_LABEL[d] for d in presenciais) + ")"
+    if remotas:
+        txt += f" · 💻/📅 {len(remotas)} cadeira(s) remota(s)"
+    return txt
+
+
 def half_label(t, sem_start=None):
     di, df = parse_date(t["data_inicio"]), parse_date(t["data_fim"])
     if not di or not df:
@@ -115,6 +144,15 @@ CSS = """
   .badges li { padding: 4px 10px; border-radius: 14px; font-size: 12px; line-height: 1.4; }
   .badges li.atual { background: #d1f0d6; color: #19501f; }
   .badges li.pendente { background: #fbe6a2; color: #5b410a; }
+  .mod { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; margin-left: 4px; white-space: nowrap; }
+  .mod.presencial { background: #dbe7ff; color: #1d3f8f; }
+  .mod.online { background: #e3d7ff; color: #4b2a99; }
+  .mod.ead { background: #ffe0c2; color: #8a3d00; border: 1px dashed #c9661a; }
+  .mod.seminfo { background: #eee; color: #666; }
+  .slot .mod { margin: 3px 0 0; display: inline-block; }
+  .slot.remota { border: 2px dashed rgba(0,0,0,0.35); }
+  .modres { font-size: 13px; margin: -6px 0 10px; color: #333; }
+  .legenda { margin-top: 8px; font-size: 13px; }
   .badges li.fora { background: #eeeef0; color: #888; text-decoration: line-through; }
   table.semana { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 12px; }
   table.semana th, table.semana td { border: 1px solid #e3e3e6; padding: 4px; vertical-align: top; min-height: 28px; }
@@ -142,6 +180,7 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
     w("<header>")
     w(f"<h1>Grades possíveis — {current_sem}º semestre</h1>")
     w(f"<p>{len(combos_with_score)} combinação(ões) maximal(is) a partir de {len(candidates)} cadeira(s) candidata(s).</p>")
+    w("<p class='legenda'>" + " ".join(f"<span class='mod {c}'>{i} {k}</span> {e}" for c, i, k, e in MODALIDADES.values()) + "</p>")
     w("</header><main>")
 
     if not combos_with_score:
@@ -165,10 +204,11 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
         w("<section class='grade'>")
         w(f"<h2>Grade #{idx} — {sc[2]} créditos · {len(items)} cadeira(s)</h2>")
         w(f"<div class='score'>{sc[0]} do semestre atual · {sc[1]} pendente(s) anterior(es)</div>")
+        w(f"<div class='modres'>{resumo_modalidades(items)}</div>")
         w("<ul class='badges'>")
         for t in sorted(items, key=lambda x: (x["semestre"], x["cadeira_codigo"])):
             cls = "atual" if t["semestre"] == current_sem else "pendente"
-            w(f"<li class='{cls}'>{t['cadeira_codigo']} {t['cadeira_nome']} · {t['turma']} · {t['dia']} {t['hora_inicio']}</li>")
+            w(f"<li class='{cls}'>{t['cadeira_codigo']} {t['cadeira_nome']} · {t['turma']} · {t['dia']} {t['hora_inicio']} {mod_chip(t)}</li>")
         for code in excluded:
             c = cand_by_code[code]
             w(f"<li class='fora'>{code} {c['cadeira_nome']}</li>")
@@ -193,10 +233,11 @@ def render_html(combos_with_score, turmas, candidates, current_sem, pending_code
                     if (t["hora_inicio"], t["hora_fim"]) == (hi, hf):
                         bg = color_map[t["cadeira_codigo"]]
                         note = half_label(t, sem_start)
+                        remota = " remota" if t.get("modalidade") in ("Online (Teams)", "EAD + Teams quinzenal") else ""
                         cell_parts.append(
-                            f"<div class='slot' style='background:{bg}'>{t['cadeira_codigo']}"
+                            f"<div class='slot{remota}' style='background:{bg}'>{t['cadeira_codigo']}"
                             f"<small>{t['cadeira_nome']}</small>"
-                            f"<small>{t['turma']}</small>{note}</div>"
+                            f"<small>{t['turma']}</small>{note}{mod_chip(t)}</div>"
                         )
                 w(f"<td>{''.join(cell_parts)}</td>")
             w("</tr>")
